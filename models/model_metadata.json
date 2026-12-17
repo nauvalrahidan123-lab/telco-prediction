@@ -1,0 +1,53 @@
+{
+  "project_name": "Telco Monthly Charges Predictor",
+  "algorithm": "Linear Regression",
+  "dataset": "dqlab_telco_regresi_ready.csv",
+  "target": "MonthlyCharges",
+  "features": [
+    "tenure",
+    "PhoneService",
+    "StreamingTV",
+    "InternetService",
+    "PaperlessBilling"
+  ],
+  "numeric_features": [
+    "tenure"
+  ],
+  "binary_features": [
+    "PhoneService",
+    "StreamingTV",
+    "InternetService",
+    "PaperlessBilling"
+  ],
+  "encoding": {
+    "0": "Tidak / No",
+    "1": "Ya / Yes",
+    "note": "Pemetaan biner diverifikasi dari dataset sumber dqlab_telco_final.csv."
+  },
+  "split": {
+    "method": "train_test_split",
+    "test_size": 0.2,
+    "random_state": 42,
+    "train_rows": 5555,
+    "test_rows": 1389
+  },
+  "metrics": {
+    "MAE": 9.046403800254863,
+    "RMSE": 11.655785463159464,
+    "R2": 0.8483612834057348
+  },
+  "baseline_mean_predictor_metrics": {
+    "MAE": 26.05105810797062,
+    "RMSE": 29.93488668787983,
+    "R2": -0.00018939820914321004
+  },
+  "versions": {
+    "python": "3.13.5",
+    "pandas": "2.2.3",
+    "numpy": "2.3.5",
+    "scikit_learn": "1.8.0",
+    "joblib": "1.5.3"
+  },
+  "trained_at_utc": "2026-12-17T01:08:45.739744+00:00",
+  "model_file": "monthly_charges_pipeline.joblib"
+}
