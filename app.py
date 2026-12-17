@@ -479,7 +479,7 @@ st.markdown(
         color: rgba(239, 246, 255, 0.8);
     }
 
-    /* Domain Notice Banner */
+    /* Domain & Validation Notice Banners */
     .notice-amber {
         margin-top: 12px;
         padding: 13px 15px;
@@ -489,6 +489,16 @@ st.markdown(
         color: #78350f;
         font-size: 13px;
         line-height: 1.5;
+    }
+    .notice-red {
+        padding: 18px 20px;
+        border-radius: 16px;
+        background: #fef2f2;
+        border: 1px solid #fca5a5;
+        color: #991b1b;
+        font-size: 13.5px;
+        line-height: 1.55;
+        box-shadow: var(--shadow-card);
     }
     .notice-blue {
         margin-top: 12px;
@@ -629,21 +639,43 @@ def extract_linear_params(pipeline: Any) -> dict[str, Any] | None:
         return None
 
 
+def validate_tenure(raw_tenure: Any) -> int:
+    """Validate manual or slider tenure input strictly within 0-72 integer months."""
+    if raw_tenure is None or (isinstance(raw_tenure, str) and not raw_tenure.strip()):
+        raise ValueError("Lama berlangganan (tenure) tidak boleh kosong.")
+    if isinstance(raw_tenure, bool):
+        raise ValueError("Lama berlangganan (tenure) harus berupa angka bulat.")
+    if isinstance(raw_tenure, float):
+        if not raw_tenure.is_integer():
+            raise ValueError("Lama berlangganan (tenure) harus berupa bilangan bulat (tanpa desimal).")
+        value = int(raw_tenure)
+    else:
+        try:
+            value = int(raw_tenure)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Lama berlangganan (tenure) harus berupa angka bulat yang valid.") from exc
+
+    if not 0 <= value <= 72:
+        raise ValueError(
+            f"Nilai tenure ({value} bulan) di luar rentang valid. Masukkan angka antara 0 sampai 72 bulan."
+        )
+    return value
+
+
 def predict_profile(
     pipeline: Any,
-    tenure: int,
+    tenure: Any,
     phone: bool,
     streaming: bool,
     internet: bool,
     paperless: bool,
 ) -> dict[str, Any]:
     """Validate inputs, predict MonthlyCharges, and attach domain guardrails."""
-    if not 0 <= int(tenure) <= 72:
-        raise ValueError("Lama berlangganan (tenure) harus berada pada rentang 0–72 bulan.")
+    valid_tenure = validate_tenure(tenure)
 
     effective_streaming = bool(streaming) if bool(internet) else False
     row = {
-        "tenure": int(tenure),
+        "tenure": valid_tenure,
         "PhoneService": int(bool(phone)),
         "StreamingTV": int(effective_streaming),
         "InternetService": int(bool(internet)),
@@ -743,7 +775,9 @@ test_rows = int(split_info.get("test_rows", 0))
 total_rows = train_rows + test_rows
 
 st.session_state.setdefault("active_page", "Overview")
-st.session_state.setdefault("inp_tenure", 24)
+st.session_state.setdefault("inp_tenure_manual", False)
+st.session_state.setdefault("inp_tenure_slider", 24)
+st.session_state.setdefault("inp_tenure_number", 24)
 st.session_state.setdefault("inp_phone", True)
 st.session_state.setdefault("inp_internet", True)
 st.session_state.setdefault("inp_streaming", False)
@@ -760,9 +794,22 @@ def sync_internet_dependency() -> None:
         st.session_state["inp_streaming"] = False
 
 
+def sync_tenure_mode() -> None:
+    """Keep slider and manual number input in sync safely when toggling modes."""
+    if st.session_state.get("inp_tenure_manual", False):
+        st.session_state["inp_tenure_number"] = int(st.session_state.get("inp_tenure_slider", 24))
+    else:
+        raw_num = st.session_state.get("inp_tenure_number", 24)
+        if raw_num is None:
+            st.session_state["inp_tenure_slider"] = 24
+        else:
+            st.session_state["inp_tenure_slider"] = max(0, min(72, int(raw_num)))
+
+
 def apply_preset(preset_name: str) -> None:
     preset = PRESETS[preset_name]
-    st.session_state["inp_tenure"] = preset["tenure"]
+    st.session_state["inp_tenure_slider"] = preset["tenure"]
+    st.session_state["inp_tenure_number"] = preset["tenure"]
     st.session_state["inp_phone"] = preset["phone"]
     st.session_state["inp_internet"] = preset["internet"]
     st.session_state["inp_streaming"] = preset["streaming"]
@@ -930,7 +977,7 @@ if page == "Overview":
 
 
 # -----------------------------------------------------------------------------
-# PAGE 2: PREDIKSI (Live-Reactive, Domain-Safe, Explainable)
+# PAGE 2: PREDIKSI (Live-Reactive, Dual Tenure Mode, Domain-Safe, Explainable)
 # -----------------------------------------------------------------------------
 elif page == "Prediksi":
     render_heading(
@@ -960,15 +1007,30 @@ elif page == "Prediksi":
             st.markdown("#### Profil & Layanan Pelanggan")
             st.caption("Semua input mengikuti rentang dan encoding data training (`Tidak = 0`, `Ya = 1`).")
 
-            tenure = st.slider(
-                "Lama Berlangganan (`tenure`)",
-                min_value=0,
-                max_value=72,
-                step=1,
-                format="%d bulan",
-                key="inp_tenure",
-                help="Rentang 0–72 bulan sesuai data pelanggan pada dataset Telco.",
+            manual_mode = st.toggle(
+                "Input angka manual untuk Lama Berlangganan",
+                key="inp_tenure_manual",
+                on_change=sync_tenure_mode,
+                help="Aktifkan untuk mengetik angka bebas (termasuk uji validasi seperti -1 atau 73).",
             )
+
+            if manual_mode:
+                tenure_input: Any = st.number_input(
+                    "Lama Berlangganan (`tenure`, bulan)",
+                    step=1,
+                    key="inp_tenure_number",
+                    help="Rentang valid 0–72 bulan. Nilai di luar rentang akan ditolak otomatis.",
+                )
+            else:
+                tenure_input = st.slider(
+                    "Lama Berlangganan (`tenure`)",
+                    min_value=0,
+                    max_value=72,
+                    step=1,
+                    format="%d bulan",
+                    key="inp_tenure_slider",
+                    help="Rentang 0–72 bulan sesuai data pelanggan pada dataset Telco.",
+                )
 
             st.divider()
             st.markdown("**Pilihan Layanan Aktif**")
@@ -1002,30 +1064,34 @@ elif page == "Prediksi":
                     help="Kolom dataset: PaperlessBilling",
                 )
 
+            # Validate & predict before rendering Save button so invalid inputs disable saving
+            result: dict[str, Any] | None = None
+            prediction_error: str | None = None
+            try:
+                result = predict_profile(
+                    model,
+                    tenure=tenure_input,
+                    phone=bool(phone),
+                    streaming=bool(streaming),
+                    internet=bool(internet),
+                    paperless=bool(paperless),
+                )
+            except ValueError as exc:
+                prediction_error = str(exc)
+            except Exception as exc:
+                prediction_error = f"Terjadi kesalahan saat menghitung prediksi: {exc}"
+
             st.markdown("<div style='height:6px'></div>", unsafe_allow_html=True)
             save_clicked = st.button(
                 "Simpan Skenario ke Perbandingan",
                 type="primary",
                 width="stretch",
+                disabled=prediction_error is not None,
             )
 
-    # Real-time prediction (always synchronized with current controls)
-    try:
-        result = predict_profile(
-            model,
-            tenure=int(tenure),
-            phone=bool(phone),
-            streaming=bool(streaming),
-            internet=bool(internet),
-            paperless=bool(paperless),
-        )
-    except Exception as exc:
-        st.error(f"Prediksi gagal dihitung: {exc}")
-        st.stop()
-
-    if save_clicked:
+    if save_clicked and result is not None:
         entry = {
-            "Tenure (bln)": int(tenure),
+            "Tenure (bln)": int(result["row"]["tenure"]),
             "Telepon": "Ya" if phone else "Tidak",
             "Internet": "Ya" if internet else "Tidak",
             "Streaming TV": "Ya" if (streaming and internet) else "Tidak",
@@ -1035,81 +1101,92 @@ elif page == "Prediksi":
         st.session_state["history"] = [entry] + st.session_state["history"][:5]
 
     with right:
-        pills_data = [
-            (f"Tenure: {tenure} bln", True),
-            (f"Telepon: {'Ya' if phone else 'Tidak'}", bool(phone)),
-            (f"Internet: {'Ya' if internet else 'Tidak'}", bool(internet)),
-            (f"Streaming TV: {'Ya' if (streaming and internet) else 'Tidak'}", bool(streaming and internet)),
-            (f"Paperless: {'Ya' if paperless else 'Tidak'}", bool(paperless)),
-        ]
-        pills_html = "".join(
-            f"<span class='info-pill {'' if active else 'info-pill-off'}'>{text}</span>"
-            for text, active in pills_data
-        )
-
-        st.markdown(
-            "<div class='result-card'>"
-            "<div class='result-kicker'>Estimasi Biaya Bulanan (MonthlyCharges)</div>"
-            "<div class='result-value-row'>"
-            f"<span class='result-number'>{fmt_usd(result['display_value'])}</span>"
-            "<span class='result-unit'>/ bulan</span>"
-            "</div>"
-            "<div class='result-caption'>Dihitung secara real-time dari model Linear Regression terlatih (satuan USD).</div>"
-            f"<div class='pill-wrap'>{pills_html}</div>"
-            "</div>",
-            unsafe_allow_html=True,
-        )
-
-        if result["warning_msg"]:
+        if prediction_error is not None or result is None:
             st.markdown(
-                f"<div class='notice-amber'><b>Catatan Validasi Domain:</b> {result['warning_msg']}</div>",
+                "<div class='notice-red'>"
+                "<b>Input Ditolak — Validasi Gagal</b><br>"
+                f"{prediction_error}<br><br>"
+                "Silakan masukkan angka bulat antara <b>0 hingga 72 bulan</b> (atau matikan mode input manual untuk kembali memakai slider)."
+                "</div>",
                 unsafe_allow_html=True,
             )
         else:
-            mae_val = float(metric_values.get("MAE", 0))
-            low_est = max(0.0, result["display_value"] - mae_val)
-            high_est = result["display_value"] + mae_val
+            valid_tenure = int(result["row"]["tenure"])
+            pills_data = [
+                (f"Tenure: {valid_tenure} bln", True),
+                (f"Telepon: {'Ya' if phone else 'Tidak'}", bool(phone)),
+                (f"Internet: {'Ya' if internet else 'Tidak'}", bool(internet)),
+                (f"Streaming TV: {'Ya' if (streaming and internet) else 'Tidak'}", bool(streaming and internet)),
+                (f"Paperless: {'Ya' if paperless else 'Tidak'}", bool(paperless)),
+            ]
+            pills_html = "".join(
+                f"<span class='info-pill {'' if active else 'info-pill-off'}'>{text}</span>"
+                for text, active in pills_data
+            )
+
             st.markdown(
-                f"<div class='notice-blue'><b>Rentang Referensi (±MAE {fmt_usd(mae_val)}):</b> "
-                f"sekitar <b>{fmt_usd(low_est)} – {fmt_usd(high_est)} / bulan</b>. "
-                "MAE adalah rata-rata selisih pada data uji, bukan batas pasti untuk satu pelanggan.</div>",
+                "<div class='result-card'>"
+                "<div class='result-kicker'>Estimasi Biaya Bulanan (MonthlyCharges)</div>"
+                "<div class='result-value-row'>"
+                f"<span class='result-number'>{fmt_usd(result['display_value'])}</span>"
+                "<span class='result-unit'>/ bulan</span>"
+                "</div>"
+                "<div class='result-caption'>Dihitung secara real-time dari model Linear Regression terlatih (satuan USD).</div>"
+                f"<div class='pill-wrap'>{pills_html}</div>"
+                "</div>",
                 unsafe_allow_html=True,
             )
 
-        if linear_params is not None:
-            st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
-            with st.container(border=True):
-                st.markdown("**Kontribusi Faktor pada Profil Ini**")
-                contrib_df = build_contribution_df(linear_params, result["row"])
-                contrib_chart = (
-                    alt.Chart(contrib_df)
-                    .mark_bar(cornerRadiusEnd=6, size=20)
-                    .encode(
-                        x=alt.X("Kontribusi:Q", title="Pengaruh terhadap Biaya ($)"),
-                        y=alt.Y("Faktor:N", sort="-x", title=None),
-                        color=alt.condition(
-                            alt.datum.Kontribusi >= 0,
-                            alt.value("#3b82f6"),
-                            alt.value("#93c5fd"),
-                        ),
-                        tooltip=[
-                            alt.Tooltip("Faktor:N", title="Faktor"),
-                            alt.Tooltip("Label:N", title="Kontribusi"),
-                        ],
-                    )
-                    .properties(height=185)
-                    .configure_view(strokeWidth=0)
-                    .configure_axis(
-                        labelFont="Inter",
-                        labelFontSize=12,
-                        titleFont="Inter",
-                        titleFontSize=12,
-                        labelColor="#334e68",
-                        titleColor="#5c748d",
-                        gridColor="#e7f1ff",
-                    )
+            if result["warning_msg"]:
+                st.markdown(
+                    f"<div class='notice-amber'><b>Catatan Validasi Domain:</b> {result['warning_msg']}</div>",
+                    unsafe_allow_html=True,
                 )
-                st.altair_chart(contrib_chart, width="stretch")
+            else:
+                mae_val = float(metric_values.get("MAE", 0))
+                low_est = max(0.0, result["display_value"] - mae_val)
+                high_est = result["display_value"] + mae_val
+                st.markdown(
+                    f"<div class='notice-blue'><b>Rentang Referensi (±MAE {fmt_usd(mae_val)}):</b> "
+                    f"sekitar <b>{fmt_usd(low_est)} – {fmt_usd(high_est)} / bulan</b>. "
+                    "MAE adalah rata-rata selisih pada data uji, bukan batas pasti untuk satu pelanggan.</div>",
+                    unsafe_allow_html=True,
+                )
+
+            if linear_params is not None:
+                st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+                with st.container(border=True):
+                    st.markdown("**Kontribusi Faktor pada Profil Ini**")
+                    contrib_df = build_contribution_df(linear_params, result["row"])
+                    contrib_chart = (
+                        alt.Chart(contrib_df)
+                        .mark_bar(cornerRadiusEnd=6, size=20)
+                        .encode(
+                            x=alt.X("Kontribusi:Q", title="Pengaruh terhadap Biaya ($)"),
+                            y=alt.Y("Faktor:N", sort="-x", title=None),
+                            color=alt.condition(
+                                alt.datum.Kontribusi >= 0,
+                                alt.value("#3b82f6"),
+                                alt.value("#93c5fd"),
+                            ),
+                            tooltip=[
+                                alt.Tooltip("Faktor:N", title="Faktor"),
+                                alt.Tooltip("Label:N", title="Kontribusi"),
+                            ],
+                        )
+                        .properties(height=185)
+                        .configure_view(strokeWidth=0)
+                        .configure_axis(
+                            labelFont="Inter",
+                            labelFontSize=12,
+                            titleFont="Inter",
+                            titleFontSize=12,
+                            labelColor="#334e68",
+                            titleColor="#5c748d",
+                            gridColor="#e7f1ff",
+                        )
+                    )
+                    st.altair_chart(contrib_chart, width="stretch")
 
     # Saved Scenario Comparison Table
     if st.session_state["history"]:
@@ -1312,4 +1389,4 @@ else:
                 f"Versi scikit-learn berbeda: training {trained_sklearn}, runtime {sklearn.__version__}."
             )
 
-st.markdown("<div class='footer'>Telco Charge · Praktikum 10.6 Regresi</div>", unsafe_allow_html=True)
+st.markdown("<div class='footer'>Telco Charge · Nauval</div>", unsafe_allow_html=True)
